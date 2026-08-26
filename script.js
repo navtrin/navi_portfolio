@@ -104,18 +104,54 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 5. Contact Form Handler with Toast Notice
+  // 5. Contact Form Handler with Web3Forms & Toast Notice
   const contactForm = document.getElementById('contact-form');
+  const submitBtn = document.getElementById('submit-btn');
   const toastNotice = document.getElementById('toast-notice');
 
   if (contactForm) {
-    contactForm.addEventListener('submit', (e) => {
+    contactForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = document.getElementById('sender-name')?.value || 'Friend';
       
-      // Show confirmation toast
-      showToast(`Thank you, ${name}! Your message has been sent successfully.`);
-      contactForm.reset();
+      const name = document.getElementById('sender-name')?.value || 'there';
+      const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '<i class="fa-solid fa-paper-plane"></i> Send Message';
+
+      // Set loading state on button
+      if (submitBtn) {
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending...';
+        submitBtn.disabled = true;
+      }
+
+      const formData = new FormData(contactForm);
+      const object = Object.fromEntries(formData);
+      const json = JSON.stringify(object);
+
+      try {
+        const response = await fetch('https://api.web3forms.com/submit', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: json
+        });
+
+        const result = await response.json();
+
+        if (response.status === 200 && result.success) {
+          showToast(`Thank you, ${name}! Your message has been sent successfully.`);
+          contactForm.reset();
+        } else {
+          showToast(result.message || 'Something went wrong. Please try again.');
+        }
+      } catch (error) {
+        showToast('Network error. Please try again or email directly.');
+      } finally {
+        if (submitBtn) {
+          submitBtn.innerHTML = originalBtnHtml;
+          submitBtn.disabled = false;
+        }
+      }
     });
   }
 
@@ -125,7 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
     toastNotice.classList.add('show');
     setTimeout(() => {
       toastNotice.classList.remove('show');
-    }, 4500);
+    }, 5000);
   }
 
   // 6. Active Nav Link on Scroll
