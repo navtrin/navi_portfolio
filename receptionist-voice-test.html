@@ -138,22 +138,31 @@ function pickVoice(lang) {
          notMale.find(v => FEMALE.test(v.name)) || exact[0] || notMale[0] || all[0] || null;
 }
 if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
-function browserSay(text) {
+function browserSay(text, lang) {
+  lang = lang || $("lang").value;
   return new Promise(res => {
-    const u = new SpeechSynthesisUtterance(text); u.lang = $("lang").value; u.pitch = 1.05; u.rate = 1;
-    const v = pickVoice($("lang").value); if (v) { u.voice = v; u.lang = v.lang; }
+    const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.pitch = 1.05; u.rate = 1;
+    const v = pickVoice(lang); if (v) { u.voice = v; u.lang = v.lang; }
     u.onend = res; u.onerror = res; speechSynthesis.speak(u);
   });
 }
+// Works out whether a reply is Spanish or English, so the right voice is used even if the Language box was left on English
+function detectLang(t) {
+  if (/[¿¡ñáéíóúü]/i.test(t)) return "es-ES";
+  const es = (t.match(/\b(el|la|los|las|de|del|que|para|con|por|usted|su|sus|nuestro|nuestros|horario|horas|lunes|martes|hola|gracias|puedo|ayudar|cita|servicio|servicios)\b/gi) || []).length;
+  const en = (t.match(/\b(the|and|you|your|our|for|with|is|are|can|help|hours|hello|thank|thanks|appointment|service|services|how|what)\b/gi) || []).length;
+  return es > en ? "es-ES" : "en-US";
+}
 async function say(text) {
   if (!$("speak").checked) return; st("Speaking…");
-  const url = TTS_URLS[$("lang").value.slice(0, 2)];
-  if (!url) { for (const p of sentences(forSpeech(text, $("lang").value))) await browserSay(p); return; }   // browser voice, one sentence at a time (long text can cut off)
-  const parts = sentences(forSpeech(text, $("lang").value)); let next = cloned(parts[0], url).catch(() => null);
+  const lang = detectLang(text); $("lang").value = lang;            // the Language box follows the reply (and so does the microphone)
+  const url = TTS_URLS[lang.slice(0, 2)], spoken = forSpeech(text, lang);
+  if (!url) { for (const p of sentences(spoken)) await browserSay(p, lang); return; }   // browser voice, one sentence at a time (long text can cut off)
+  const parts = sentences(spoken); let next = cloned(parts[0], url).catch(() => null);
   for (let i = 0; i < parts.length; i++) {
     const blob = await next;
     next = i + 1 < parts.length ? cloned(parts[i + 1], url).catch(() => null) : null;  // prepare the next sentence while this one plays
-    if (blob) await play(blob); else await browserSay(parts[i]);
+    if (blob) await play(blob); else await browserSay(parts[i], lang);
   }
 }
 function listen() {
