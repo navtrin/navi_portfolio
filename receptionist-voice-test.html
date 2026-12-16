@@ -94,12 +94,21 @@ function forSpeech(t, lang) {
 }
 async function ask(text) {
   if (!text || busy) return; busy = true; add("u", text); st("Thinking…");
+  const es = $("lang").value.startsWith("es");
+  const busyMsg = es ? "Estoy con mucha demanda en este momento. Por favor intente de nuevo en unos segundos." : "I'm very busy right now. Please try again in a few seconds.";
   try {
-    const r = await fetch(CHAT_URL, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "sendMessage", sessionId: sid, chatInput: text }) });
-    const j = await r.json(); const out = j.output || j.text || "Sorry, I had no answer.";
+    let out = "";
+    for (let attempt = 0; attempt < 3 && !out; attempt++) {          // the AI service is sometimes briefly overloaded: try up to 3 times
+      if (attempt) { st("One moment…"); await new Promise(r => setTimeout(r, 3000)); }
+      try {
+        const r = await fetch(CHAT_URL, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sendMessage", sessionId: sid, chatInput: text }) });
+        const j = await r.json(); out = j.output || j.text || "";
+      } catch (e) { out = ""; }
+    }
+    if (!out) out = busyMsg;
     add("b", out); await say(clean(out));
-  } catch (e) { add("b", "Connection problem. Is n8n running and the workflow published?"); }
+  } catch (e) { add("b", "Connection problem. Please try again."); }
   busy = false; st("Ready"); if ($("hands").checked) listen();
 }
 const sentences = t => (t.match(/[^.!?¡¿]+[.!?]*/g) || [t]).map(x => x.trim()).filter(x => x.length > 1);
