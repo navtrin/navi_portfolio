@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>navtrin Analytics | Voice Receptionist</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#667085;--bd:#dde1e7;--ac:#0f766e;--me:#e6f4f1}
+@media(prefers-color-scheme:dark){:root{--bg:#12151a;--card:#1b2027;--tx:#e8ebef;--mu:#98a2b3;--bd:#2d343d;--ac:#2dd4bf;--me:#16322f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,Segoe UI,Arial,sans-serif;padding:16px}
+main{max-width:640px;margin:auto;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px}
+h1{margin:0;font-size:20px}.sub{margin:0 0 12px;color:var(--mu);font-size:14px}
+#mic{display:block;margin:10px auto;width:92px;height:92px;border-radius:50%;border:0;background:var(--ac);color:#fff;font-size:34px;cursor:pointer}
+#mic.on{animation:p 1s infinite}@keyframes p{50%{box-shadow:0 0 0 14px rgba(15,118,110,.25)}}
+#status{text-align:center;color:var(--mu);font-size:14px;min-height:22px}
+#log{height:300px;overflow:auto;margin:12px 0;display:flex;flex-direction:column;gap:8px}
+.m{max-width:85%;padding:8px 12px;border-radius:12px;background:var(--bg);white-space:pre-wrap}.m.u{align-self:flex-end;background:var(--me)}
+form{display:flex;gap:6px}input[type=text]{flex:1;min-width:0;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+form button{padding:9px 14px;border:0;border-radius:8px;background:var(--ac);color:#fff;font:inherit;cursor:pointer}
+.opts{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;font-size:14px;color:var(--mu)}select{font:inherit}.note{margin:14px 0 0;font-size:12px;line-height:1.5;color:var(--mu)}.note a{color:inherit}
+</style></head><body><main>
+<h1>navtrin Analytics</h1><p class="sub">Voice receptionist. Tap the microphone and speak.</p>
+<button id="mic" aria-label="Talk">🎤</button><div id="status">Ready</div><div id="log"></div>
+<form id="f"><input type="text" id="t" placeholder="…or type here" autocomplete="off"><button>Send</button></form>
+<div class="opts">
+<label>Language <select id="lang"><option value="en-US">English</option><option value="es-ES">Español</option></select></label>
+<label><input type="checkbox" id="speak" checked> Speak replies</label>
+<label><input type="checkbox" id="hands"> Hands-free</label></div>
+<p class="note">Replies are written by an AI assistant and may contain mistakes. English replies are spoken in a synthetic AI voice ("Alba"). Voice by Kyutai Pocket TTS (CC BY 4.0). Please do not share passwords or card details. <a href="privacy.html">Privacy</a> &middot; <a href="terms.html">Terms</a></p>
+</main>
+<script>
+// ===== EDIT HERE =====
+const CHAT_URL = "https://navtrin-ai.duckdns.org/webhook/69e0643c-2278-474e-a56b-1226ecbf1b37/chat"; // your n8n Chat URL
+// Cloned-voice server (Pocket TTS). English uses the cloned voice; Spanish ("") uses the browser's Spanish female voice.
+const TTS_URLS = { en: "https://navtrin-ai.duckdns.org/voice/en/tts", es: "" };
+const TTS_TIMEOUT_MS = 25000; // if the cloned voice is slower than this, the browser voice is used for that sentence
+// =====================
+const $ = id => document.getElementById(id), sid = "v-" + Math.random().toString(36).slice(2);
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec, busy = false, audio;
+const add = (w, t) => { const d = document.createElement("div"); d.className = "m " + w; d.textContent = t; $("log").append(d); $("log").scrollTop = 1e9; };
+const st = t => { $("status").textContent = t; };
+const clean = s => s.replace(/^\s*[-•*]\s+/gm, "").replace(/[*_`#>]/g, "").replace(/\\n/g, "\n").replace(/\s*\n+\s*/g, ". ").replace(/([:;,.!?])\s*\./g, "$1").replace(/[ \t]+/g, " ").trim();
+// Whole numbers to words (0 to 999,999) so the voice says "three thousand five hundred", never "three five hundred"
+function numWords(n, es) {
+  if (n === 0) return es ? "cero" : "zero";
+  const EN1 = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+  const EN10 = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+  const ES1 = ["", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve"];
+  const ES10 = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"];
+  const ES100 = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos", "setecientos", "ochocientos", "novecientos"];
+  const below1000 = k => {
+    const h = Math.floor(k / 100), r = k % 100, out = [];
+    if (es) {
+      if (h) out.push(k === 100 ? "cien" : ES100[h]);
+      if (r) out.push(r < 30 ? ES1[r] : ES10[Math.floor(r / 10)] + (r % 10 ? " y " + ES1[r % 10] : ""));
+    } else {
+      if (h) out.push(EN1[h] + " hundred");
+      if (r) out.push(r < 20 ? EN1[r] : EN10[Math.floor(r / 10)] + (r % 10 ? "-" + EN1[r % 10] : ""));
+    }
+    return out.join(" ");
+  };
+  const th = Math.floor(n / 1000), rest = n % 1000, parts = [];
+  if (th) parts.push(es ? (th === 1 ? "mil" : below1000(th).replace(/uno$/, "un") + " mil") : below1000(th) + " thousand");
+  if (rest) parts.push(below1000(rest));
+  return parts.join(" ");
+}
+// "10:30" -> "ten thirty" / "diez treinta" (no colon, so the voice does not pause between hour and minutes)
+function clock(h, mi, es) {
+  const m = parseInt(mi, 10);
+  return numWords(parseInt(h, 10), es) + " " + (m < 10 ? (es ? "cero " : "oh ") : "") + numWords(m, es);
+}
+// Rewrites text so it is SPOKEN naturally (the text on screen stays as written): "9:00am" -> "9 A M", "TTD 150" -> "150 Trinidad and Tobago dollars"
+function forSpeech(t, lang) {
+  const es = lang.startsWith("es");
+  const ampm = (x, h) => es ? (x.toLowerCase() === "a" ? "de la mañana" : "de la tarde")
+    : (x.toLowerCase() === "a" ? "in the morning" : (+h >= 6 && +h < 12 ? "in the evening" : "in the afternoon"));
+  const DAYS = "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo";
+  t = t.replace(/(\d{1,2}):00\s?([ap])\.?m\b/gi, (m, h, x) => parseInt(h, 10) + " " + ampm(x, +h));
+  t = t.replace(/(\d{1,2}):(\d{2})\s?([ap])\.?m\b/gi, (m, h, mi, x) => clock(h, mi, es) + " " + ampm(x, +h));
+  t = t.replace(/(\d{1,2})\s?([ap])\.?m\b/gi, (m, h, x) => parseInt(h, 10) + " " + ampm(x, +h));
+  t = t.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (m, h, mi) => {   // bare 24-hour times such as 09:00 or 14:30
+    const h24 = parseInt(h, 10), h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const part = es ? (h24 < 12 ? "de la mañana" : h24 < 19 ? "de la tarde" : "de la noche") : (h24 < 12 ? "in the morning" : h24 < 18 ? "in the afternoon" : "in the evening");
+    return (parseInt(mi, 10) === 0 ? String(h12) : clock(h12, mi, es)) + " " + part;
+  });
+  t = t.replace(new RegExp("\\b(" + DAYS + ")\\s*[-–—]\\s*(?=(?:" + DAYS + "))", "gi"), "$1 " + (es ? "a" : "to") + " ");
+  t = t.replace(/(morning|afternoon|evening|mañana|tarde|noche|o'clock|punto)\s*[-–—]\s*(?=\d)/g, "$1 " + (es ? "a" : "to") + " ");
+  t = t.replace(/TTD\s?\$?\s?(\d{1,3}(?:,\d{3})+|\d+)(?!\.\d)/gi, (m, n) => {
+    const v = parseInt(n.replace(/,/g, ""), 10);
+    let w = v > 999999 ? n : numWords(v, es);
+    if (es) w = w.replace(/veintiuno$/, "veintiún").replace(/uno$/, "un");
+    return w + " " + (es ? "dólares de Trinidad y Tobago" : "Trinidad and Tobago dollars");
+  });
+  t = t.replace(/\b\d{1,3}(?:,\d{3})+\b(?![-\d])/g, n => { const v = parseInt(n.replace(/,/g, ""), 10); return v > 999999 ? n : numWords(v, es); });
+  t = t.replace(/\s[-–—]\s/g, ", ");
+  return t;
+}
+async function ask(text) {
+  if (!text || busy) return; busy = true; add("u", text); st("Thinking…");
+  const es = $("lang").value.startsWith("es");
+  const busyMsg = es ? "Estoy con mucha demanda en este momento. Por favor intente de nuevo en unos segundos." : "I'm very busy right now. Please try again in a few seconds.";
+  try {
+    let out = "";
+    for (let attempt = 0; attempt < 3 && !out; attempt++) {          // the AI service is sometimes briefly overloaded: try up to 3 times
+      if (attempt) { st("One moment…"); await new Promise(r => setTimeout(r, 3000)); }
+      try {
+        const r = await fetch(CHAT_URL, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sendMessage", sessionId: sid, chatInput: text }) });
+        const j = await r.json(); out = j.output || j.text || "";
+      } catch (e) { out = ""; }
+    }
+    if (!out) out = busyMsg;
+    add("b", out); await say(clean(out));
+  } catch (e) { add("b", "Connection problem. Please try again."); }
+  busy = false; st("Ready"); if ($("hands").checked) listen();
+}
+const sentences = t => (t.match(/[^.!?¡¿]+[.!?]*/g) || [t]).map(x => x.trim()).filter(x => x.length > 1);
+async function cloned(text, url) {
+  const c = new AbortController(), timer = setTimeout(() => c.abort(), TTS_TIMEOUT_MS);
+  try {
+    const fd = new FormData(); fd.append("text", text);
+    const r = await fetch(url, { method: "POST", body: fd, signal: c.signal });
+    if (!r.ok) throw new Error("tts " + r.status);
+    return await r.blob();
+  } finally { clearTimeout(timer); }
+}
+function play(blob) {
+  return new Promise(res => {
+    audio = new Audio(URL.createObjectURL(blob));
+    audio.onended = res; audio.onerror = res; audio.play().catch(res);
+  });
+}
+// Picks a FEMALE browser voice for the chosen language (Spanish: Helena, Sabina, Elvira, Dalia, Paulina, Mónica, Google español, ...)
+const FEMALE = /helena|sabina|elvira|dalia|paulina|m[oó]nica|marisol|laura|elena|lucia|luc[ií]a|salome|salom[eé]|camila|female|mujer|google espa/i;
+const MALE = /pablo|raul|raúl|jorge|diego|juan|carlos|alvaro|álvaro|enrique|male\b|hombre|alonso|jaime|tomas|tomás/i;
+function pickVoice(lang) {
+  const two = lang.slice(0, 2).toLowerCase(), all = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(two));
+  const notMale = all.filter(v => !MALE.test(v.name));
+  const exact = notMale.filter(v => v.lang.toLowerCase().replace("_", "-") === lang.toLowerCase());
+  return notMale.find(v => FEMALE.test(v.name) && /online|natural/i.test(v.name)) || exact.find(v => FEMALE.test(v.name)) ||
+         notMale.find(v => FEMALE.test(v.name)) || exact[0] || notMale[0] || all[0] || null;
+}
+if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
+function browserSay(text, lang) {
+  lang = lang || $("lang").value;
+  return new Promise(res => {
+    const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.pitch = 1.05; u.rate = 1;
+    const v = pickVoice(lang); if (v) { u.voice = v; u.lang = v.lang; }
+    u.onend = res; u.onerror = res; speechSynthesis.speak(u);
+  });
+}
+// Works out whether a reply is Spanish or English, so the right voice is used even if the Language box was left on English
+function detectLang(t) {
+  if (/[¿¡ñáéíóúü]/i.test(t)) return "es-ES";
+  const es = (t.match(/\b(el|la|los|las|de|del|que|para|con|por|usted|su|sus|nuestro|nuestros|horario|horas|lunes|martes|hola|gracias|puedo|ayudar|cita|servicio|servicios)\b/gi) || []).length;
+  const en = (t.match(/\b(the|and|you|your|our|for|with|is|are|can|help|hours|hello|thank|thanks|appointment|service|services|how|what)\b/gi) || []).length;
+  return es > en ? "es-ES" : "en-US";
+}
+async function say(text) {
+  if (!$("speak").checked) return; st("Speaking…");
+  const lang = detectLang(text); $("lang").value = lang;            // the Language box follows the reply (and so does the microphone)
+  const url = TTS_URLS[lang.slice(0, 2)], spoken = forSpeech(text, lang);
+  if (!url) { for (const p of sentences(spoken)) await browserSay(p, lang); return; }   // browser voice, one sentence at a time (long text can cut off)
+  const parts = sentences(spoken); let next = cloned(parts[0], url).catch(() => null);
+  for (let i = 0; i < parts.length; i++) {
+    const blob = await next;
+    next = i + 1 < parts.length ? cloned(parts[i + 1], url).catch(() => null) : null;  // prepare the next sentence while this one plays
+    if (blob) await play(blob); else await browserSay(parts[i], lang);
+  }
+}
+function listen() {
+  if (!SR) { st("Voice input needs Chrome or Edge. Use the text box."); return; }
+  if (busy) return; speechSynthesis.cancel(); if (audio) audio.pause();
+  rec = new SR(); rec.lang = $("lang").value; rec.interimResults = false;
+  rec.onstart = () => { $("mic").classList.add("on"); st("Listening…"); };
+  rec.onend = () => $("mic").classList.remove("on");
+  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = e => st("Mic: " + e.error);
+  rec.start();
+}
+$("mic").onclick = listen;
+$("f").onsubmit = e => { e.preventDefault(); const v = $("t").value; $("t").value = ""; ask(v); };
+add("b", "Hello! Welcome to navtrin Analytics. Tap the microphone and tell me how I can help.");
+</script></body></html>
