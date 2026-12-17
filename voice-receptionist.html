@@ -70,12 +70,39 @@ function clock(h, mi, es) {
 // Rewrites text so it is SPOKEN naturally (the text on screen stays as written): "9:00am" -> "9 A M", "TTD 150" -> "150 Trinidad and Tobago dollars"
 function forSpeech(t, lang) {
   const es = lang.startsWith("es");
+  const es0 = lang.startsWith("es");
+  // e-mail addresses: say "name at gmail dot com" instead of letting the voice mumble them
+  t = t.replace(/([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g, (m, a, b) => {
+    const fix = s => s.replace(/\./g, es0 ? " punto " : " dot ").replace(/_/g, es0 ? " guion bajo " : " underscore ").replace(/-/g, es0 ? " guion " : " dash ");
+    return fix(a) + (es0 ? " arroba " : " at ") + fix(b);
+  });
+  // phone numbers: say the digits one by one in groups, e.g. 8 6 8, 3 6 5, 7 6 8 6
+  t = t.replace(/(\+?1[\s-]?)?\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b|\b\d{3}[\s.-]\d{4}\b|\b\d{10}\b/g, m => {
+    const d = m.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+    const g = d.length === 10 ? [d.slice(0, 3), d.slice(3, 6), d.slice(6)] : d.length === 7 ? [d.slice(0, 3), d.slice(3)] : [d];
+    return g.map(x => x.split("").join(" ")).join(", ");
+  });
+  if (es0) {
+    // Spanish mode: any English day, month or date that slips into a reply is spoken in Spanish
+    const WD = {monday:"lunes",tuesday:"martes",wednesday:"miércoles",thursday:"jueves",friday:"viernes",saturday:"sábado",sunday:"domingo"};
+    const MO = {january:"enero",february:"febrero",march:"marzo",april:"abril",may:"mayo",june:"junio",july:"julio",august:"agosto",september:"septiembre",october:"octubre",november:"noviembre",december:"diciembre"};
+    const MN = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+    const MOS = Object.keys(MO).join("|");
+    const iso = (y, mo, d) => parseInt(d, 10) + " de " + MN[parseInt(mo, 10) - 1] + " de " + y;
+    t = t.replace(/\b(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, (m, y, mo, d, hm) => iso(y, mo, d) + " a las " + hm);
+    t = t.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) => iso(y, mo, d));
+    t = t.replace(new RegExp("\\b(" + MOS + ")\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b", "gi"), (m, mo, d, y) => parseInt(d, 10) + " de " + MO[mo.toLowerCase()] + (y ? " de " + y : ""));
+    t = t.replace(new RegExp("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(" + MOS + ")(?:,?\\s+(\\d{4}))?\\b", "gi"), (m, d, mo, y) => parseInt(d, 10) + " de " + MO[mo.toLowerCase()] + (y ? " de " + y : ""));
+    t = t.replace(new RegExp("\\b(" + Object.keys(WD).join("|") + ")\\b", "gi"), w => WD[w.toLowerCase()]);
+    t = t.replace(new RegExp("(" + MN.join("|") + ")(\\s+de\\s+\\d{4})?,?\\s+(?:at|@)\\s+(?=\\d)", "gi"), "$1$2 a las ");   // "18 de diciembre at 9" -> "a las 9"
+    t = t.replace(/\bnoon\b/gi, "mediodía").replace(/\bmidnight\b/gi, "medianoche");
+  }
   const ampm = (x, h) => es ? (x.toLowerCase() === "a" ? "de la mañana" : "de la tarde")
     : (x.toLowerCase() === "a" ? "in the morning" : (+h >= 6 && +h < 12 ? "in the evening" : "in the afternoon"));
   const DAYS = "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo";
-  t = t.replace(/(\d{1,2}):00\s?([ap])\.?m\b/gi, (m, h, x) => parseInt(h, 10) + " " + ampm(x, +h));
-  t = t.replace(/(\d{1,2}):(\d{2})\s?([ap])\.?m\b/gi, (m, h, mi, x) => clock(h, mi, es) + " " + ampm(x, +h));
-  t = t.replace(/(\d{1,2})\s?([ap])\.?m\b/gi, (m, h, x) => parseInt(h, 10) + " " + ampm(x, +h));
+  t = t.replace(/(\d{1,2}):00\s?([ap])(?:\.\s?)?m\b(?:\.(?=\s*[a-záéíóú0-9,;:–—-]))?/gi, (m, h, x) => parseInt(h, 10) + " " + ampm(x, +h));
+  t = t.replace(/(\d{1,2}):(\d{2})\s?([ap])(?:\.\s?)?m\b(?:\.(?=\s*[a-záéíóú0-9,;:–—-]))?/gi, (m, h, mi, x) => clock(h, mi, es) + " " + ampm(x, +h));
+  t = t.replace(/(\d{1,2})\s?([ap])(?:\.\s?)?m\b(?:\.(?=\s*[a-záéíóú0-9,;:–—-]))?/gi, (m, h, x) => parseInt(h, 10) + " " + ampm(x, +h));
   t = t.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (m, h, mi) => {   // bare 24-hour times such as 09:00 or 14:30
     const h24 = parseInt(h, 10), h12 = h24 % 12 === 0 ? 12 : h24 % 12;
     const part = es ? (h24 < 12 ? "de la mañana" : h24 < 19 ? "de la tarde" : "de la noche") : (h24 < 12 ? "in the morning" : h24 < 18 ? "in the afternoon" : "in the evening");
