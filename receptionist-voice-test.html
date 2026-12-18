@@ -135,7 +135,7 @@ async function ask(text) {
       } catch (e) { out = ""; }
     }
     if (!out) out = busyMsg;
-    add("b", out); await say(clean(out));
+    add("b", out); lastBot = out; await say(clean(out));
   } catch (e) { add("b", "Connection problem. Please try again."); }
   busy = false; st("Ready"); if ($("hands").checked) listen();
 }
@@ -193,15 +193,40 @@ async function say(text) {
     if (blob) await play(blob); else await browserSay(parts[i], lang);
   }
 }
+// Microphone: keeps listening through short pauses (a breath while saying a phone number or e-mail) and sends only after a real silence.
+// Tap the microphone again to send straight away. Your words appear in the text box while you speak.
+let listening = false, buf = "", interim = "", idle = null, heard = false, lastBot = "";
+const WAIT_DETAILS_MS = 4500, WAIT_NORMAL_MS = 2500, WAIT_FIRST_MS = 12000;
+const asksDetails = t => /phone|number|e-?mail|name|whatsapp|teléfono|telefono|número|numero|correo|nombre|digit|dígito/i.test(t);
+function finishListening(send) {
+  if (!listening) return; listening = false; clearTimeout(idle);
+  if (rec) { rec.onresult = rec.onend = rec.onerror = null; try { rec.abort(); } catch (e) {} }
+  $("mic").classList.remove("on");
+  const text = (buf + " " + interim).trim(); buf = interim = ""; $("t").value = "";
+  if (send && text) ask(text); else st("Ready");
+}
+function startRec() {
+  rec = new SR(); rec.lang = $("lang").value; rec.interimResults = true; rec.continuous = false;
+  rec.onstart = () => { $("mic").classList.add("on"); st(heard ? "Listening… (tap the mic when you are done)" : "Listening…"); };
+  rec.onresult = e => {
+    interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) buf += (buf ? " " : "") + r[0].transcript.trim(); else interim += r[0].transcript;
+    }
+    heard = true; $("t").value = (buf + " " + interim).trim();
+    clearTimeout(idle); idle = setTimeout(() => finishListening(true), asksDetails(lastBot) ? WAIT_DETAILS_MS : WAIT_NORMAL_MS);
+  };
+  rec.onend = () => { if (listening) { if (interim) { buf += (buf ? " " : "") + interim.trim(); interim = ""; } setTimeout(() => { if (listening) startRec(); }, 150); } };  // the browser ends after a short pause: start again
+  rec.onerror = e => { if (e.error === "no-speech" || e.error === "aborted") return; st("Mic: " + e.error); finishListening(false); };
+  try { rec.start(); } catch (e) {}
+}
 function listen() {
   if (!SR) { st("Voice input needs Chrome or Edge. Use the text box."); return; }
+  if (listening) { finishListening(true); return; }                 // second tap = send now
   if (busy) return; speechSynthesis.cancel(); if (audio) audio.pause();
-  rec = new SR(); rec.lang = $("lang").value; rec.interimResults = false;
-  rec.onstart = () => { $("mic").classList.add("on"); st("Listening…"); };
-  rec.onend = () => $("mic").classList.remove("on");
-  rec.onresult = e => ask(e.results[0][0].transcript);
-  rec.onerror = e => st("Mic: " + e.error);
-  rec.start();
+  listening = true; buf = interim = ""; heard = false; startRec();
+  idle = setTimeout(() => { if (!heard) finishListening(false); }, WAIT_FIRST_MS);   // nobody spoke
 }
 $("mic").onclick = listen;
 $("f").onsubmit = e => { e.preventDefault(); const v = $("t").value; $("t").value = ""; ask(v); };
