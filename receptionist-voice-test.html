@@ -120,7 +120,17 @@ function forSpeech(t, lang) {
   t = t.replace(/\s[-–—]\s/g, ", ");
   return t;
 }
+// Turns a spoken e-mail ("james dot brown at hotmail dot com" / "pablo arroba hotmail punto com") into james.brown@hotmail.com before it is sent
+function fixSpokenEmail(t) {
+  const CONN = "dot|punto|underscore|dash|hyphen|guion bajo|guion|guión";
+  const MAP = { dot: ".", punto: ".", underscore: "_", "guion bajo": "_", dash: "-", hyphen: "-", guion: "-", "guión": "-" };
+  const local = "((?:[A-Za-z0-9]+\\s+(?:" + CONN + ")\\s+)*[A-Za-z0-9]+(?:[._%+-][A-Za-z0-9]+)*)";
+  const dom = "([A-Za-z0-9-]+(?:(?:\\.|\\s+(?:dot|punto)\\s+)[A-Za-z0-9-]+)+)";
+  const f = x => x.replace(new RegExp("\\s+(" + CONN + ")\\s+", "gi"), (m, c) => MAP[c.toLowerCase()] || ".");
+  return t.replace(new RegExp("\\b" + local + "\\s+(?:at|arroba|@)\\s+" + dom, "gi"), (m, l, d) => (f(l) + "@" + f(d)).toLowerCase());
+}
 async function ask(text) {
+  if (text) text = fixSpokenEmail(text);
   if (!text || busy) return; busy = true; add("u", text); st("Thinking…");
   const es = $("lang").value.startsWith("es");
   const busyMsg = es ? "Estoy con mucha demanda en este momento. Por favor intente de nuevo en unos segundos." : "I'm very busy right now. Please try again in a few seconds.";
