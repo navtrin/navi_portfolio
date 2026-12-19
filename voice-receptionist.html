@@ -154,9 +154,12 @@ async function ask(text) {
       } catch (e) { out = ""; }
     }
     if (!out) out = busyMsg;
-    add("b", out); lastBot = out; await say(clean(out));
+    add("b", out); lastBot = out;
+    const details = asksDetails(out), esr = detectLang(out).startsWith("es");   // when details are being collected, remind the visitor they can type them
+    $("t").placeholder = details ? (esr ? "¿Prefiere escribir? Escriba sus datos aquí" : "Prefer to type? Enter your details here") : (esr ? "…o escriba aquí" : "…or type here");
+    await say(clean(out));
   } catch (e) { add("b", "Connection problem. Please try again."); }
-  busy = false; st("Ready"); if ($("hands").checked) listen();
+  busy = false; st(asksDetails(lastBot) ? ($("lang").value.startsWith("es") ? "Listo · también puede escribir sus datos abajo" : "Ready · you can also type your details below") : "Ready"); if ($("hands").checked) listen();
 }
 const sentences = t => (t.match(/[^.!?¡¿]+[.!?]*/g) || [t]).map(x => x.trim()).filter(x => x.length > 1);
 async function cloned(text, url) {
